@@ -1,0 +1,229 @@
+<!DOCTYPE html>
+<html lang="uk">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Презентації</title>
+<style>
+:root{--bg:#f6f7f9;--card:#fff;--text:#1c1f26;--muted:#6b7280;--accent:#4f46e5;--border:#e3e5ea;--danger:#dc2626}
+@media(prefers-color-scheme:dark){:root{--bg:#14161b;--card:#1d2027;--text:#eceef2;--muted:#9aa1ae;--accent:#818cf8;--border:#2c303a;--danger:#f87171}}
+*{box-sizing:border-box}
+body{margin:0;font-family:system-ui,-apple-system,Segoe UI,Roboto,sans-serif;background:var(--bg);color:var(--text)}
+header{display:flex;justify-content:space-between;align-items:center;padding:16px 24px;border-bottom:1px solid var(--border);background:var(--card)}
+h1{font-size:20px;margin:0}
+main{max-width:960px;margin:0 auto;padding:24px}
+button{font:inherit;cursor:pointer;border:1px solid var(--border);background:var(--card);color:var(--text);padding:8px 14px;border-radius:8px}
+button.primary{background:var(--accent);border-color:var(--accent);color:#fff}
+button.danger{color:var(--danger);border-color:var(--danger)}
+button:disabled{opacity:.6;cursor:wait}
+input,textarea{width:100%;font:inherit;padding:10px;border:1px solid var(--border);border-radius:8px;background:var(--bg);color:var(--text);margin:4px 0 14px}
+textarea{min-height:180px;font-family:ui-monospace,Menlo,Consolas,monospace;font-size:13px}
+label{font-size:14px;color:var(--muted)}
+.grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(260px,1fr));gap:16px}
+.card{background:var(--card);border:1px solid var(--border);border-radius:12px;padding:16px;display:flex;flex-direction:column;gap:8px}
+.card h3{margin:0;font-size:17px}
+.tag{align-self:flex-start;font-size:12px;padding:2px 10px;border-radius:99px;background:var(--accent);color:#fff}
+.muted{color:var(--muted);font-size:14px}
+.row{display:flex;gap:8px;margin-top:auto}
+.panel{background:var(--card);border:1px solid var(--border);border-radius:12px;padding:20px;margin-bottom:24px}
+.hidden{display:none!important}
+#viewer{position:fixed;inset:0;background:var(--bg);z-index:10;display:flex;flex-direction:column}
+#viewer .bar{display:flex;justify-content:space-between;align-items:center;padding:10px 16px;background:var(--card);border-bottom:1px solid var(--border)}
+#viewer iframe{flex:1;border:0;width:100%;background:#fff}
+#modal{position:fixed;inset:0;background:rgba(0,0,0,.5);display:flex;align-items:center;justify-content:center;z-index:20}
+#modal .box{background:var(--card);padding:24px;border-radius:12px;width:min(360px,90%)}
+#msg{margin:8px 0;font-size:14px;line-height:1.5}
+</style>
+</head>
+<body>
+<header>
+  <h1>📚 Презентації</h1>
+  <div>
+    <button id="adminBtn">Вхід для адміна</button>
+    <button id="logoutBtn" class="hidden">Вийти</button>
+  </div>
+</header>
+
+<main>
+  <section id="adminPanel" class="panel hidden">
+    <h2 style="margin-top:0">Додати презентацію</h2>
+    <label>Назва презентації</label>
+    <input id="fTitle" placeholder="Наприклад: Фотосинтез">
+    <label>Предмет</label>
+    <input id="fSubject" placeholder="Наприклад: Біологія">
+    <label>Опис</label>
+    <input id="fDesc" placeholder="Коротко про що презентація">
+    <label>Код презентації (вставте HTML повністю)</label>
+    <textarea id="fCode" placeholder="<!DOCTYPE html>..."></textarea>
+    <button id="saveBtn" class="primary">Зберегти в репозиторій</button>
+    <div id="msg"></div>
+  </section>
+
+  <input id="search" placeholder="🔍 Пошук за назвою або предметом" style="margin-top:0">
+  <div id="list" class="grid"></div>
+</main>
+
+<div id="viewer" class="hidden">
+  <div class="bar"><strong id="vTitle"></strong><button id="closeBtn">✕ Закрити</button></div>
+  <iframe id="frame" sandbox="allow-scripts allow-popups"></iframe>
+</div>
+
+<div id="modal" class="hidden">
+  <div class="box">
+    <h3 style="margin-top:0">Вхід для адміна</h3>
+    <input id="pass" type="password" placeholder="Пароль">
+    <div id="passErr" class="muted" style="color:var(--danger)"></div>
+    <div class="row"><button id="passOk" class="primary">Увійти</button><button id="passCancel">Скасувати</button></div>
+  </div>
+</div>
+
+<script>
+/* ========= НАЛАШТУВАННЯ ========= */
+const OWNER = "max876576";
+const REPO  = "portfolio1";
+const FILE  = "data/presentations.json";
+// Токен зашифрований паролем адміна. Пароль розшифровує його при вході.
+const TOKEN_BLOB = "bKv/uS+Kjei23wCFxQS+XlcyRvK3VxwPHbYfWrk+S8Oa8x3Uh8+uWBf9N4mmUs0Yon1XlkhE7BrWheMIbu+QUHzGCoa5BGJvu+wUrkiXkvCkuIaa6cOuXt6k3b4PL5FwA3iIfaogmVjSMsjPQaMJ4XMoOEHfVJ/UgfW1ATeqoBNtczzQVXB6HKA=";
+/* ================================ */
+
+const $ = id => document.getElementById(id);
+const API = `https://api.github.com/repos/${OWNER}/${REPO}/contents/${FILE}`;
+let items = [], isAdmin = false, TOKEN = "";
+
+async function unlock(pw) {
+  const raw = Uint8Array.from(atob(TOKEN_BLOB), c => c.charCodeAt(0));
+  const salt = raw.slice(0, 16), iv = raw.slice(16, 28), data = raw.slice(28);
+  const base = await crypto.subtle.importKey("raw", new TextEncoder().encode(pw), "PBKDF2", false, ["deriveKey"]);
+  const key = await crypto.subtle.deriveKey({ name: "PBKDF2", salt, iterations: 200000, hash: "SHA-256" }, base, { name: "AES-GCM", length: 256 }, false, ["decrypt"]);
+  const out = await crypto.subtle.decrypt({ name: "AES-GCM", iv }, key, data); // помилка, якщо пароль неправильний
+  return new TextDecoder().decode(out);
+}
+const b64enc = s => { const u = new TextEncoder().encode(s); let r = ""; for (let i = 0; i < u.length; i += 8192) r += String.fromCharCode(...u.subarray(i, i + 8192)); return btoa(r); };
+const b64dec = b => new TextDecoder().decode(Uint8Array.from(atob(b.replace(/\n/g, "")), c => c.charCodeAt(0)));
+const esc = s => String(s).replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+
+function explain(status) {
+  if (status === 401) return "Токен недійсний або прострочений.";
+  if (status === 403) return "У токена немає права запису або перевищено ліміт запитів.";
+  if (status === 404) return `Не знайдено репозиторій ${OWNER}/${REPO} або токен не має до нього доступу.`;
+  if (status === 409 || status === 422) return "Конфлікт версій. Оновіть сторінку (Ctrl+F5) і спробуйте ще раз.";
+  return "Невідома помилка.";
+}
+
+async function fetchData(token) {
+  const headers = { Accept: "application/vnd.github+json" };
+  if (token) headers.Authorization = "Bearer " + token;
+  const r = await fetch(`${API}?t=${Date.now()}`, { headers, cache: "no-store" });
+  if (r.status === 404) {
+    const rr = await fetch(`https://api.github.com/repos/${OWNER}/${REPO}`, { headers });
+    if (!rr.ok) throw new Error(`Помилка ${rr.status}. ` + explain(rr.status));
+    return { list: [], sha: null };
+  }
+  if (!r.ok) throw new Error(`Помилка ${r.status}. ` + explain(r.status));
+  const j = await r.json();
+  const txt = j.content ? b64dec(j.content) : await (await fetch(j.download_url)).text();
+  return { list: JSON.parse(txt || "[]"), sha: j.sha };
+}
+
+async function pushData(list, sha, message) {
+  const body = { message, content: b64enc(JSON.stringify(list, null, 2)) };
+  if (sha) body.sha = sha;
+  const r = await fetch(API, {
+    method: "PUT",
+    headers: { Authorization: "Bearer " + TOKEN, Accept: "application/vnd.github+json" },
+    body: JSON.stringify(body)
+  });
+  if (!r.ok) throw new Error(`Помилка збереження ${r.status}. ` + explain(r.status));
+}
+
+async function load() {
+  $("list").innerHTML = '<p class="muted">Завантаження…</p>';
+  try { items = (await fetchData()).list; render(); }
+  catch (e) { $("list").innerHTML = `<p class="muted">${esc(e.message)}</p>`; }
+}
+
+function render() {
+  const q = $("search").value.toLowerCase();
+  const shown = items.filter(p => (p.title + p.subject).toLowerCase().includes(q));
+  if (!shown.length) { $("list").innerHTML = '<p class="muted">Презентацій поки немає.</p>'; return; }
+  $("list").innerHTML = shown.map(p => `
+    <div class="card">
+      <span class="tag">${esc(p.subject)}</span>
+      <h3>${esc(p.title)}</h3>
+      <div class="muted">${esc(p.description || "")}</div>
+      <div class="row">
+        <button class="primary" data-open="${esc(p.id)}">Відкрити</button>
+        ${isAdmin ? `<button class="danger" data-del="${esc(p.id)}">🗑 Видалити</button>` : ""}
+      </div>
+    </div>`).join("");
+}
+
+$("list").addEventListener("click", async e => {
+  const open = e.target.dataset.open, del = e.target.dataset.del;
+  if (open) {
+    const p = items.find(x => x.id === open);
+    $("vTitle").textContent = p.title;
+    $("frame").srcdoc = p.code;
+    $("viewer").classList.remove("hidden");
+  }
+  if (del && isAdmin) {
+    const p = items.find(x => x.id === del);
+    if (!confirm(`Видалити презентацію «${p.title}»? Цю дію не можна скасувати.`)) return;
+    e.target.disabled = true; e.target.textContent = "Видалення…";
+    try {
+      const { list, sha } = await fetchData(TOKEN);
+      await pushData(list.filter(x => x.id !== del), sha, "Видалено презентацію: " + p.title);
+      await load();
+    } catch (err) { alert(err.message); await load(); }
+  }
+});
+
+$("closeBtn").onclick = () => { $("viewer").classList.add("hidden"); $("frame").srcdoc = ""; };
+$("search").oninput = render;
+
+/* Вхід адміна */
+$("adminBtn").onclick = () => { $("modal").classList.remove("hidden"); $("pass").value = ""; $("passErr").textContent = ""; $("pass").focus(); };
+$("passCancel").onclick = () => $("modal").classList.add("hidden");
+async function tryLogin() {
+  try {
+    TOKEN = await unlock($("pass").value);
+    isAdmin = true;
+    $("modal").classList.add("hidden");
+    $("adminPanel").classList.remove("hidden");
+    $("adminBtn").classList.add("hidden");
+    $("logoutBtn").classList.remove("hidden");
+    render();
+  } catch (e) { $("passErr").textContent = "Неправильний пароль"; }
+}
+$("passOk").onclick = tryLogin;
+$("pass").onkeydown = e => { if (e.key === "Enter") tryLogin(); };
+$("logoutBtn").onclick = () => {
+  isAdmin = false; TOKEN = "";
+  $("adminPanel").classList.add("hidden");
+  $("adminBtn").classList.remove("hidden");
+  $("logoutBtn").classList.add("hidden");
+  render();
+};
+
+/* Збереження */
+$("saveBtn").onclick = async () => {
+  const title = $("fTitle").value.trim(), subject = $("fSubject").value.trim(),
+        description = $("fDesc").value.trim(), code = $("fCode").value;
+  const msg = $("msg"); msg.style.color = "";
+  if (!title || !subject || !code.trim()) { msg.textContent = "Заповніть назву, предмет і код."; return; }
+  msg.textContent = "Зберігаю…"; $("saveBtn").disabled = true;
+  try {
+    const { list, sha } = await fetchData(TOKEN);
+    list.push({ id: Date.now().toString(36), title, subject, description, code, date: new Date().toISOString() });
+    await pushData(list, sha, "Додано презентацію: " + title);
+    msg.textContent = "✅ Збережено в репозиторій!";
+    ["fTitle", "fSubject", "fDesc", "fCode"].forEach(i => $(i).value = "");
+    await load();
+  } catch (e) { msg.textContent = "❌ " + e.message; msg.style.color = "var(--danger)"; }
+  $("saveBtn").disabled = false;
+};
+
+load();
+</script>
+</body>
+</html>
